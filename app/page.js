@@ -92,7 +92,9 @@ export default function Home() {
       author_id: session.user.id,
       country_name: tf.country_name.trim(),
       country_code: (tf.country_code.trim() || "XX").toUpperCase().slice(0, 2),
-      cities: tf.cities.trim() || null,
+            cities: tf.cities.trim()
+        ? tf.cities.split(",").map((c) => c.trim()).filter(Boolean)
+        : null,
       departure: tf.departure || null,
       return_at: tf.return_at || null,
       budget: tf.budget ? Number(tf.budget) : null,

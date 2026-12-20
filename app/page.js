@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  Plane, Check, X, Plus, LogOut, Users, Trash2, RotateCcw, MapPin, Calendar, Wallet,
+  Plane, Check, X, Plus, LogOut, Users, Trash2, RotateCcw, MapPin, Calendar, Wallet, ImagePlus,
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
 
@@ -11,6 +11,21 @@ const slug = (s) =>
   s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const toEmail = (f, l) => `${slug(f)}.${slug(l)}@famille-voyages.app`;
 const fmt = (v) => (Array.isArray(v) ? v.join(", ") : v ?? "");
+
+async function shrink(file) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * scale);
+    c.height = Math.round(bmp.height * scale);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.8));
+    return blob || file;
+  } catch {
+    return file;
+  }
+}
 
 export default function Home() {
   const [session, setSession] = useState(null);
@@ -23,6 +38,7 @@ export default function Home() {
   const [votes, setVotes] = useState([]);
   const [members, setMembers] = useState([]);
   const [showForm, setShowForm] = useState(false);
+  const [files, setFiles] = useState([]);
   const [tf, setTf] = useState({
     country_name: "", country_code: "", cities: "", departure: "", return_at: "", budget: "", note: "",
   });
@@ -42,6 +58,7 @@ export default function Home() {
       supabase.from("votes").select("*"),
       supabase.from("profiles").select("id, first_name, last_name"),
     ]);
+    if (t.error) setError("Chargement impossible : " + t.error.message);
     setTrips(t.data || []);
     setVotes(v.data || []);
     setMembers(m.data || []);
@@ -85,9 +102,31 @@ export default function Home() {
     setBusy(false);
   }
 
+  function pickFiles(e) {
+    const list = Array.from(e.target.files || []).slice(0, 5);
+    setFiles(list);
+  }
+
   async function addTrip(e) {
     e.preventDefault();
     setError("");
+    if (!tf.country_name.trim()) return setError("Indiquez le pays ou la destination.");
+    setBusy(true);
+
+    const urls = [];
+    for (let i = 0; i < files.length; i++) {
+      const blob = await shrink(files[i]);
+      const path = `${session.user.id}/${Date.now()}-${i}.jpg`;
+      const { error: upErr } = await supabase.storage
+        .from("photos")
+        .upload(path, blob, { contentType: blob.type || "image/jpeg" });
+      if (upErr) {
+        setBusy(false);
+        return setError("Envoi de la photo impossible : " + upErr.message);
+      }
+      urls.push(supabase.storage.from("photos").getPublicUrl(path).data.publicUrl);
+    }
+
     const row = {
       author_id: session.user.id,
       country_name: tf.country_name.trim(),
@@ -99,34 +138,39 @@ export default function Home() {
       return_at: tf.return_at || null,
       budget: tf.budget ? Number(tf.budget) : null,
       note: tf.note.trim() || null,
+      photos: urls,
     };
-    if (!row.country_name) return setError("Indiquez le pays ou la destination.");
     const { error: err } = await supabase.from("trips").insert(row);
+    setBusy(false);
     if (err) return setError("Ajout impossible : " + err.message);
     setTf({ country_name: "", country_code: "", cities: "", departure: "", return_at: "", budget: "", note: "" });
+    setFiles([]);
     setShowForm(false);
     load();
   }
 
   async function vote(tripId, choice) {
+    setError("");
     const { error: err } = await supabase
       .from("votes")
       .upsert(
-        { proposal_id: tripId, user_id: session.user.id, vote: choice === "accept" },
-        { onConflict: "proposal_id,user_id" }
+        { trip_id: tripId, user_id: session.user.id, vote: choice === "accept" },
+        { onConflict: "trip_id,user_id" }
       );
     if (err) setError("Vote impossible : " + err.message);
     load();
   }
 
   async function resetVotes(tripId) {
-    await supabase.rpc("reset_votes", { t: tripId });
+    const { error: err } = await supabase.rpc("reset_votes", { t: tripId });
+    if (err) setError("Remise à zéro impossible : " + err.message);
     load();
   }
 
   async function removeTrip(tripId) {
     if (!confirm("Supprimer ce voyage ?")) return;
-    await supabase.from("trips").delete().eq("id", tripId);
+    const { error: err } = await supabase.from("trips").delete().eq("id", tripId);
+    if (err) setError("Suppression impossible : " + err.message);
     load();
   }
 
@@ -229,7 +273,16 @@ export default function Home() {
               onChange={(e) => setTf({ ...tf, budget: e.target.value })} />
             <textarea className={input} rows={3} placeholder="Note" value={tf.note}
               onChange={(e) => setTf({ ...tf, note: e.target.value })} />
-            <button className={btn}>Publier</button>
+
+            <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-amber-300 bg-amber-50 px-3 py-3 text-sm text-slate-700">
+              <ImagePlus className="h-5 w-5 text-sea" />
+              {files.length > 0 ? `${files.length} photo(s) choisie(s)` : "Ajouter des photos (5 maximum)"}
+              <input type="file" accept="image/*" multiple className="hidden" onChange={pickFiles} />
+            </label>
+
+            <button className={btn} disabled={busy}>
+              {busy ? "Envoi en cours..." : "Publier"}
+            </button>
           </motion.form>
         )}
       </AnimatePresence>
@@ -241,12 +294,13 @@ export default function Home() {
       <div className="space-y-4">
         <AnimatePresence>
           {trips.map((t) => {
-            const tv = votes.filter((v) => v.proposal_id === t.id);
+            const tv = votes.filter((v) => v.trip_id === t.id);
             const accepted = tv.filter((v) => v.vote === true).length;
             const refused = tv.filter((v) => v.vote === false).length;
             const mine = tv.find((v) => v.user_id === uid)?.vote;
             const author = members.find((m) => m.id === t.author_id);
             const validated = t.status === "validated";
+            const photos = Array.isArray(t.photos) ? t.photos : [];
             return (
               <motion.article
                 key={t.id}
@@ -271,6 +325,17 @@ export default function Home() {
                     {validated ? "Validé" : "En attente"}
                   </span>
                 </div>
+
+                {photos.length > 0 && (
+                  <div className="mt-3 flex gap-2 overflow-x-auto">
+                    {photos.map((u) => (
+                      <a key={u} href={u} target="_blank" rel="noreferrer" className="shrink-0">
+                        <img src={u} alt="Photo du voyage" loading="lazy"
+                          className="h-32 w-44 rounded-xl object-cover" />
+                      </a>
+                    ))}
+                  </div>
+                )}
 
                 <div className="mt-2 flex flex-wrap gap-4 text-sm text-slate-600">
                   {(t.departure || t.return_at) && (

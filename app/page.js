@@ -92,7 +92,7 @@ export default function Home() {
       author_id: session.user.id,
       country_name: tf.country_name.trim(),
       country_code: (tf.country_code.trim() || "XX").toUpperCase().slice(0, 2),
-            cities: tf.cities.trim()
+      cities: tf.cities.trim()
         ? tf.cities.split(",").map((c) => c.trim()).filter(Boolean)
         : null,
       departure: tf.departure || null,
@@ -111,7 +111,10 @@ export default function Home() {
   async function vote(tripId, choice) {
     const { error: err } = await supabase
       .from("votes")
-      .upsert({ trip_id: tripId, user_id: session.user.id, choice }, { onConflict: "trip_id,user_id" });
+      .upsert(
+        { proposal_id: tripId, user_id: session.user.id, vote: choice === "accept" },
+        { onConflict: "proposal_id,user_id" }
+      );
     if (err) setError("Vote impossible : " + err.message);
     load();
   }
@@ -238,10 +241,10 @@ export default function Home() {
       <div className="space-y-4">
         <AnimatePresence>
           {trips.map((t) => {
-            const tv = votes.filter((v) => v.trip_id === t.id);
-            const accepted = tv.filter((v) => v.choice === "accept").length;
-            const refused = tv.filter((v) => v.choice === "refuse").length;
-            const mine = tv.find((v) => v.user_id === uid)?.choice;
+            const tv = votes.filter((v) => v.proposal_id === t.id);
+            const accepted = tv.filter((v) => v.vote === true).length;
+            const refused = tv.filter((v) => v.vote === false).length;
+            const mine = tv.find((v) => v.user_id === uid)?.vote;
             const author = members.find((m) => m.id === t.author_id);
             const validated = t.status === "validated";
             return (
@@ -291,7 +294,7 @@ export default function Home() {
                   <button
                     onClick={() => vote(t.id, "accept")}
                     className={`flex items-center gap-1 rounded-xl px-3 py-2 text-sm font-medium ${
-                      mine === "accept" ? "bg-green-600 text-white" : "bg-green-50 text-green-700"
+                      mine === true ? "bg-green-600 text-white" : "bg-green-50 text-green-700"
                     }`}
                   >
                     <Check className="h-4 w-4" /> J'accepte
@@ -299,7 +302,7 @@ export default function Home() {
                   <button
                     onClick={() => vote(t.id, "refuse")}
                     className={`flex items-center gap-1 rounded-xl px-3 py-2 text-sm font-medium ${
-                      mine === "refuse" ? "bg-red-600 text-white" : "bg-red-50 text-red-700"
+                      mine === false ? "bg-red-600 text-white" : "bg-red-50 text-red-700"
                     }`}
                   >
                     <X className="h-4 w-4" /> Je refuse
